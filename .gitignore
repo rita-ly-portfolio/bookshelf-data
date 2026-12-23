@@ -1,0 +1,4 @@
+.DS_Store
+__pycache__/
+# the private settings (which profile to read, which books to leave out) never go online
+/settings.json

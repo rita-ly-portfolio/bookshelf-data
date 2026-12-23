@@ -1,0 +1,73 @@
+# Keeps the bookshelf in step with Goodreads, twice an hour, day and night.
+# Free: a standard GitHub machine in a public project, for less than a minute at a time. GitHub allows a run every five minutes
+# but may restrict an account for "excessive usage", so please leave it at twice an hour.
+# It can write to this project only, never to the website itself.
+name: Follow Goodreads
+
+on:
+  schedule:
+    - cron: "11,41 * * * *"     # not on the full or half hour, when GitHub is busiest
+  workflow_dispatch:            # the "Run workflow" button: right now
+  push:
+    branches: [main]
+
+permissions:
+  contents: write               # save the list here
+  pages: write                  # put it online
+  id-token: write
+  actions: write                # throw away the parcel once it is online
+
+concurrency:
+  group: bookshelf
+  cancel-in-progress: false
+
+jobs:
+  follow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.online.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read Goodreads
+        id: read
+        env:
+          BOOKSHELF_SETTINGS: ${{ secrets.BOOKSHELF_SETTINGS }}
+        run: python3 update.py
+
+      - name: Save what is new
+        if: steps.read.outputs.keep == 'yes'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A site
+          git commit -q -m "Bookshelf: in step with Goodreads"
+          git push || echo "::warning::Not saved this time; the next run saves it."
+
+      # A change saved by this program does not start GitHub's usual publishing, so it publishes by itself, every time Goodreads
+      # was read properly. If GitHub hiccups here the run stays green: the next one is half an hour away.
+      - name: Pack the list
+        id: parcel
+        if: steps.read.outputs.fresh == 'yes'
+        continue-on-error: true
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+          retention-days: 1
+      - name: Put it online
+        id: online
+        if: steps.parcel.outputs.artifact_id != ''
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+      - name: Throw away the parcel
+        if: steps.online.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method DELETE "repos/${{ github.repository }}/actions/artifacts/${{ steps.parcel.outputs.artifact_id }}"
+
+      # Once a day: is the list on the website still fresh? This is the only step that can turn a run red.
+      - name: Alarm
+        run: python3 update.py --alarm "https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/books.json"
